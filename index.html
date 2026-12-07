@@ -134,6 +134,28 @@
         </div>
       </div>
 
+      <!-- CẢNH BÁO PHÂN LOẠI VĂN BẢN (NĐ 30/2020/NĐ-CP & MẪU PHỤ LỤC 2) -->
+      <div id="docTypeAlertBanner" class="hidden mt-4 p-4 rounded-xl border-2 text-xs shadow-sm">
+        <div class="flex items-start gap-3">
+          <div id="docTypeAlertIcon" class="text-xl mt-0.5 flex-shrink-0"></div>
+          <div class="flex-1 space-y-1.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 id="docTypeAlertTitle" class="font-extrabold text-sm uppercase"></h3>
+              <span id="docTypeAlertBadge" class="text-[10px] px-2.5 py-0.5 rounded-full font-bold"></span>
+            </div>
+            <div id="docTypeAlertBody" class="leading-relaxed space-y-1"></div>
+            <div id="docTypeAlertActions" class="hidden pt-2 flex flex-wrap gap-2">
+              <button type="button" onclick="forceRunAssessmentAnyway()" class="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg font-bold text-[11px] transition">
+                <i class="fa-solid fa-forward mr-1"></i> Bỏ qua cảnh báo & Vẫn chấm thử
+              </button>
+              <button type="button" onclick="resetFormState()" class="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg font-bold text-[11px] transition">
+                <i class="fa-solid fa-rotate-left mr-1"></i> Xóa & Chọn lại file Phụ lục 2
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- BANNER BÁO CÁO NHANH -->
       <div id="quickScanBanner" class="hidden mt-4 p-3.5 rounded-xl border bg-slate-50 text-xs">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2 mb-2">
@@ -1384,6 +1406,9 @@
       updateDocCount();
       updateProofSummaryUI();
       document.getElementById('quickScanBanner').classList.add('hidden');
+      const dtBanner = document.getElementById('docTypeAlertBanner');
+      if (dtBanner) dtBanner.classList.add('hidden');
+      bypassDocTypeFilter = false;
       document.getElementById('extractedMetricsList').innerHTML = '<p class="text-slate-400 italic">Chưa có dữ liệu trích xuất từ văn bản.</p>';
       document.getElementById('missingEvidenceList').innerHTML = '<p class="text-slate-400 italic">Chưa phân tích khoảng trống minh chứng.</p>';
       document.getElementById('riskAlertsList').innerHTML = '<p class="text-slate-400 italic">Chưa có kết quả đối soát trùng lặp.</p>';
@@ -2104,12 +2129,204 @@
       return "";
     }
 
+    // =========================================================================
+    // BỘ LỌC PHÂN BIỆT VĂN BẢN HÀNH CHÍNH (NĐ 30/2020/NĐ-CP) & MẪU PHỤ LỤC 2 SKKN
+    // =========================================================================
+    let lastValidationResult = null;
+    let bypassDocTypeFilter = false;
+
+    function analyzeDocumentTypeAndTemplate(text) {
+      const raw = (text || "").trim();
+      const head = raw.slice(0, 2200);
+      const tail = raw.slice(-1500);
+
+      // 1. Dấu hiệu văn bản hành chính thông thường theo Nghị định 30/2020/NĐ-CP
+      const adminReasons = [];
+      let adminScore = 0;
+
+      // Số, ký hiệu văn bản hành chính (Điều 8 NĐ 30/2020/NĐ-CP)
+      const docCodeMatch = head.match(/Số\s*[:\.]?\s*[0-9]{0,5}\s*\/[A-ZĐ]{2,10}(?:-[A-ZĐ0-9]{1,10})?/i);
+      if (docCodeMatch && !/\/SKKN|\/SK\b/i.test(docCodeMatch[0])) {
+        adminScore += 2;
+        adminReasons.push(`Có số, ký hiệu văn bản hành chính ("${docCodeMatch[0].trim()}")`);
+      }
+
+      // Trích yếu công văn "V/v ..."
+      if (/\bV\/v\s+[^\n\r]{5,}/i.test(head)) {
+        adminScore += 2;
+        adminReasons.push('Có trích yếu công văn ("V/v ...") theo thể thức NĐ 30/2020/NĐ-CP');
+      }
+
+      // Tên loại văn bản hành chính theo Điều 7 NĐ 30/2020/NĐ-CP (trừ Báo cáo tóm tắt sáng kiến)
+      const adminTypeRegex = /^\s*(QUYẾT ĐỊNH|THÔNG BÁO|KẾ HOẠCH|TỜ TRÌNH|CÔNG VĂN|CHỈ THỊ|GIẤY MỜI|GIẤY GIỚI THIỆU|BIÊN BẢN|CHƯƠNG TRÌNH|PHƯƠNG ÁN|ĐỀ ÁN|QUY CHẾ|QUY ĐỊNH|THÔNG CÁO|PHIẾU CHUYỂN|PHIẾU BÁO|BÁO CÁO)\b/im;
+      const adminTypeMatch = head.match(adminTypeRegex);
+      if (adminTypeMatch && !/BÁO CÁO\s+(TÓM TẮT\s+)?SÁNG KIẾN/i.test(head)) {
+        adminScore += 2;
+        adminReasons.push(`Có tên loại văn bản hành chính "${adminTypeMatch[1].toUpperCase()}" (Điều 7 NĐ 30/2020/NĐ-CP)`);
+      }
+
+      // Dấu hiệu Nơi nhận / Lưu VT ở cuối văn bản
+      if (/Nơi\s+nhận\s*:/i.test(tail) || /Lưu\s*:\s*VT/i.test(tail)) {
+        adminScore += 2;
+        adminReasons.push('Có mục "Nơi nhận:" / "Lưu: VT" đặc trưng của văn bản hành chính');
+      }
+
+      // Dấu hiệu thẩm quyền ký ban hành văn bản hành chính
+      if (/(?:TM\.\s*ỦY\s+BAN\s+NHÂN\s+DÂN|KT\.\s*CHỦ\s+TỊCH|TL\.\s*CHỦ\s+TỊCH|TUQ\.\s*CHỦ\s+TỊCH)/i.test(tail)) {
+        adminScore += 2;
+        adminReasons.push('Có thể thức ký ban hành của cơ quan hành chính ("TM. UBND / KT. Chủ tịch")');
+      }
+
+      // Dấu hiệu kết cấu Quyết định / Quy chế (Điều 1, Điều 2...)
+      if (/\bĐiều\s+1[\.:]/i.test(raw) && /\bĐiều\s+2[\.:]/i.test(raw)) {
+        adminScore += 2;
+        adminReasons.push('Có kết cấu điều khoản ("Điều 1", "Điều 2") của Quyết định/Quy chế hành chính');
+      }
+
+      // Dấu hiệu Kính gửi cơ quan/đơn vị (không phải gửi Hội đồng Sáng kiến)
+      if (/Kính\s+gửi\s*:/i.test(head) && !/Hội\s+đồng\s+Sáng\s+kiến/i.test(head)) {
+        adminScore += 1;
+        adminReasons.push('Có mục "Kính gửi:" gửi các cơ quan/đơn vị hành chính');
+      }
+
+      // 2. Dấu hiệu Mẫu Phụ lục 2 - Bản mô tả nội dung cơ bản của sáng kiến (UBND phường Hai Bà Trưng)
+      const hasPhuLuc2Header = /(BẢN\s+MÔ\s+TẢ\s+NỘI\s+DUNG\s+CƠ\s+BẢN\s+CỦA\s+SÁNG\s+KIẾN|Phụ\s+lục\s+2)/i.test(head);
+      const hasTenSangKien = /Tên\s+(?:sáng\s+kiến|đề\s+tài|giải\s+pháp)\s*:/i.test(head);
+      const hasTacGia = /(?:Tác\s+giả|Nhóm\s+tác\s+giả)\s*:/i.test(head);
+
+      const p2Sections = {
+        thucTrang: /(?:^|\n)\s*(?:1\.|I\.|Phần\s+1)?\s*Thực\s+trạng\b/i.test(raw),
+        noiDung: /(?:^|\n)\s*(?:2\.|II\.|Phần\s+2)?\s*Nội\s+dung\s+(?:cơ\s+bản\s+của\s+)?sáng\s+kiến\b/i.test(raw),
+        hieuQua: /(?:^|\n)\s*(?:3\.|III\.|Phần\s+3)?\s*Hiệu\s+quả\s+(?:mang\s+lại|áp\s+dụng|đạt\s+được)\b/i.test(raw),
+        phamVi: /(?:^|\n)\s*(?:4\.|IV\.|Phần\s+4)?\s*(?:Đánh\s+giá\s+)?[Pp]hạm\s+vi\s+ảnh\s+hưởng/i.test(raw)
+      };
+
+      const matchedSectionsCount = Object.values(p2Sections).filter(Boolean).length;
+      const missingSections = [];
+      if (!p2Sections.thucTrang) missingSections.push("1. Thực trạng");
+      if (!p2Sections.noiDung) missingSections.push("2. Nội dung sáng kiến");
+      if (!p2Sections.hieuQua) missingSections.push("3. Hiệu quả mang lại");
+      if (!p2Sections.phamVi) missingSections.push("4. Đánh giá phạm vi ảnh hưởng của Sáng kiến");
+
+      // Phân loại cuối cùng:
+      const isAdministrativeDoc = (adminScore >= 3) && (!hasPhuLuc2Header && matchedSectionsCount < 2);
+      const isOtherAppendix = !hasPhuLuc2Header && matchedSectionsCount < 2 &&
+        /(ĐƠN\s+YÊU\s+CẦU\s+CÔNG\s+NHẬN\s+SÁNG\s+KIẾN|DANH\s+SÁCH\s+SÁNG\s+KIẾN|BÁO\s+CÁO\s+TÓM\s+TẮT|GIẤY\s+CHỨNG\s+NHẬN\s+SÁNG\s+KIẾN)/i.test(head);
+
+      let status = 'valid_p2';
+      if (isAdministrativeDoc) {
+        status = 'admin_doc';
+      } else if (isOtherAppendix) {
+        status = 'wrong_appendix';
+      } else if (!hasPhuLuc2Header || missingSections.length > 0) {
+        status = 'incomplete_p2';
+      }
+
+      return {
+        status,
+        adminScore,
+        adminReasons,
+        hasPhuLuc2Header,
+        hasTenSangKien,
+        hasTacGia,
+        p2Sections,
+        matchedSectionsCount,
+        missingSections
+      };
+    }
+
+    function renderDocTypeAlertBanner(res) {
+      const banner = document.getElementById('docTypeAlertBanner');
+      const icon = document.getElementById('docTypeAlertIcon');
+      const title = document.getElementById('docTypeAlertTitle');
+      const badge = document.getElementById('docTypeAlertBadge');
+      const body = document.getElementById('docTypeAlertBody');
+      const actions = document.getElementById('docTypeAlertActions');
+
+      banner.classList.remove('hidden');
+
+      if (res.status === 'admin_doc') {
+        banner.className = "mt-4 p-4 rounded-xl border-2 border-rose-500 bg-rose-50 text-rose-950 text-xs shadow-sm";
+        icon.innerHTML = '<i class="fa-solid fa-octagon-exclamation text-rose-600"></i>';
+        title.innerText = "CẢNH BÁO: ĐÂY LÀ VĂN BẢN HÀNH CHÍNH THÔNG THƯỜNG (NĐ 30/2020/NĐ-CP) — KHÔNG PHẢI SÁNG KIẾN KINH NGHIỆM!";
+        badge.className = "text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-rose-600 text-white";
+        badge.innerText = "BỊ TỪ CHỐI CHẤM TỰ ĐỘNG";
+        body.innerHTML = `
+          <p class="font-semibold">Hệ thống phát hiện tệp tải lên mang thể thức văn bản hành chính thông thường theo Nghị định 30/2020/NĐ-CP và không đúng cấu trúc <strong>Phụ lục 2 (Bản mô tả nội dung cơ bản của sáng kiến)</strong>:</p>
+          <ul class="list-disc pl-5 space-y-0.5 text-rose-900">
+            ${res.adminReasons.map(r => `<li>${r}</li>`).join('')}
+          </ul>
+          <p class="pt-1"><strong>Yêu cầu:</strong> Vui lòng tải lên đúng tệp <strong>Bản mô tả sáng kiến theo Mẫu Phụ lục 2</strong> của UBND phường Hai Bà Trưng (gồm đủ 4 mục: <em>1. Thực trạng; 2. Nội dung sáng kiến; 3. Hiệu quả mang lại; 4. Đánh giá phạm vi ảnh hưởng của Sáng kiến</em>).</p>
+        `;
+        actions.classList.remove('hidden');
+      } else if (res.status === 'wrong_appendix') {
+        banner.className = "mt-4 p-4 rounded-xl border-2 border-amber-500 bg-amber-50 text-amber-950 text-xs shadow-sm";
+        icon.innerHTML = '<i class="fa-solid fa-file-circle-exclamation text-amber-600"></i>';
+        title.innerText = "LƯU Ý: TỆP NÀY KHÔNG PHẢI MẪU PHỤ LỤC 2 (BẢN MÔ TẢ SÁNG KIẾN)";
+        badge.className = "text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-amber-600 text-white";
+        badge.innerText = "SAI MẪU PHỤ LỤC";
+        body.innerHTML = `
+          <p>Tệp tải lên có dấu hiệu là <strong>Đơn yêu cầu (Phụ lục 1), Danh sách (Phụ lục 3) hoặc Báo cáo tóm tắt (Phụ lục 4)</strong>. Để chấm điểm chính xác theo Rubric, vui lòng tải lên <strong>Bản mô tả nội dung cơ bản của sáng kiến (Mẫu Phụ lục 2)</strong>.</p>
+        `;
+        actions.classList.remove('hidden');
+      } else if (res.status === 'incomplete_p2') {
+        banner.className = "mt-4 p-3.5 rounded-xl border-2 border-amber-400 bg-amber-50/80 text-amber-950 text-xs shadow-sm";
+        icon.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-amber-600"></i>';
+        title.innerText = "CẢNH BÁO THỂ THỨC: CHƯA ĐẦY ĐỦ CẤU TRÚC MẪU PHỤ LỤC 2";
+        badge.className = "text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-amber-500 text-white";
+        badge.innerText = `Đạt ${res.matchedSectionsCount}/4 mục Phụ lục 2`;
+        body.innerHTML = `
+          <p>Hồ sơ sáng kiến cần trình bày theo đúng <strong>Mẫu Phụ lục 2</strong> của UBND phường Hai Bà Trưng. Các mục đang thiếu hoặc đặt tiêu đề chưa chuẩn:</p>
+          <p class="font-semibold text-amber-900">• ${res.missingSections.length > 0 ? res.missingSections.join(' | ') : 'Thiếu dòng tiêu đề "BẢN MÔ TẢ NỘI DUNG CƠ BẢN CỦA SÁNG KIẾN" / "Phụ lục 2"'}</p>
+        `;
+        actions.classList.add('hidden');
+      } else {
+        banner.className = "mt-4 p-3 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-950 text-xs";
+        icon.innerHTML = '<i class="fa-solid fa-file-circle-check text-emerald-600"></i>';
+        title.innerText = "HỢP LỆ: ĐÚNG FORM MẪU PHỤ LỤC 2 (BẢN MÔ TẢ SÁNG KIẾN)";
+        badge.className = "text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-emerald-600 text-white";
+        badge.innerText = "Đủ 4/4 mục Phụ lục 2";
+        body.innerHTML = '<p>Tệp đã đáp ứng cấu trúc chuẩn Phụ lục 2 (<em>1. Thực trạng; 2. Nội dung sáng kiến; 3. Hiệu quả mang lại; 4. Đánh giá phạm vi ảnh hưởng của Sáng kiến</em>).</p>';
+        actions.classList.add('hidden');
+      }
+    }
+
+    function forceRunAssessmentAnyway() {
+      bypassDocTypeFilter = true;
+      runAutomatedAssessment();
+    }
+
     async function runAutomatedAssessment(fileName = "") {
       const text = document.getElementById('docContentArea').value;
       if (!text || text.trim().length < 20) {
         alert("Vui lòng nạp file hoặc dán nội dung báo cáo để phân tích và chấm điểm.");
         return;
       }
+
+      // Kiểm tra phân loại văn bản hành chính (NĐ 30/2020/NĐ-CP) & Form Phụ lục 2
+      lastValidationResult = analyzeDocumentTypeAndTemplate(text);
+      renderDocTypeAlertBanner(lastValidationResult);
+
+      if ((lastValidationResult.status === 'admin_doc' || lastValidationResult.status === 'wrong_appendix') && !bypassDocTypeFilter) {
+        document.querySelectorAll("input[type='range']").forEach(s => s.value = 0);
+        updateAllSliderDisplays();
+        recalculateMatrix();
+        const rankBadge = document.getElementById('finalRankBadge');
+        if (rankBadge) {
+          rankBadge.innerText = lastValidationResult.status === 'admin_doc'
+            ? "KHÔNG PHẢI SÁNG KIẾN (VĂN BẢN HÀNH CHÍNH NĐ 30/2020)"
+            : "SAI MẪU HỒ SƠ (CẦN NỘP MẪU PHỤ LỤC 2)";
+          rankBadge.className = "px-3 py-1 rounded-full text-xs font-bold bg-rose-700 text-white shadow-sm";
+        }
+        document.getElementById('councilRemarksBox').value =
+          "CẢNH BÁO TỪ BỘ LỌC HỒ SƠ:\n" +
+          (lastValidationResult.status === 'admin_doc'
+            ? "Tệp tải lên là VĂN BẢN HÀNH CHÍNH THÔNG THƯỜNG theo Nghị định 30/2020/NĐ-CP, không phải Bản mô tả sáng kiến kinh nghiệm.\nDấu hiệu phát hiện:\n- " + lastValidationResult.adminReasons.join("\n- ")
+            : "Tệp tải lên không phải Mẫu Phụ lục 2 (Bản mô tả nội dung cơ bản của sáng kiến).") +
+          "\n\nĐề nghị kiểm tra và tải lên đúng file Bản mô tả sáng kiến theo Mẫu Phụ lục 2 (gồm đủ 4 mục: 1. Thực trạng; 2. Nội dung sáng kiến; 3. Hiệu quả mang lại; 4. Đánh giá phạm vi ảnh hưởng của Sáng kiến).";
+        return;
+      }
+      bypassDocTypeFilter = false;
 
       const lower = text.toLowerCase();
       extractedEvidenceList = [];
@@ -2930,16 +3147,18 @@ Thời điểm áp dụng lần đầu: 05/01/2026
 - Khắc phục triệt để hạn chế của quy trình giấy tờ thủ công, tạo kênh tra cứu trực quan và chưa từng bộc lộ công khai trên sách báo, mạng internet hoặc tài liệu kỹ thuật có thể sao chép ngay.
 - Sáng kiến vượt lên quy chuẩn thông thường, chưa được quy định thành tiêu chuẩn quy phạm bắt buộc nào của cấp trên, mang tính chủ động đổi mới sáng tạo cao của đơn vị.
 
-3. Khả năng áp dụng và nhân rộng:
+3. Hiệu quả mang lại:
+- Về công vụ và kinh tế: Nâng cao 45% năng suất lao động của công chức tiếp nhận, tiết kiệm 120 giờ làm việc mỗi tháng và giảm chi phí in ấn tài liệu ước tính 25 triệu đồng/năm. Rút ngắn thời gian giải quyết thủ tục hành chính từ 3 ngày xuống còn 1 ngày.
+- Về xã hội: Mức độ hài lòng của người dân đạt trên 98.5%, cải thiện rõ rệt văn minh công sở và thúc đẩy chuyển đổi số tại địa phương.
+- Hình ảnh minh chứng: Hình 1 - Giao diện bảng mã QR niêm yết tại Bộ phận Một cửa; Hình 2 - Thống kê lượt quét tra cứu thực tế trên hệ thống.
+- Đường link minh chứng sản phẩm trực tuyến: https://dichvucong.hanoi.gov.vn
+
+4. Đánh giá phạm vi ảnh hưởng của Sáng kiến:
 - Sáng kiến đã được đưa vào áp dụng thực tế tại Bộ phận Một cửa UBND phường từ ngày 05/01/2026 đến nay và vận hành ổn định, mang lại kết quả hết sức khả quan.
 - Rất phù hợp với chức năng, nhiệm vụ và điều kiện hạ tầng công nghệ thông tin sẵn có của đơn vị.
 - Có quy trình chuẩn hóa, giải pháp có khả năng chuyển giao và nhân rộng ra toàn phường và các cơ quan hành chính tương đương trên địa bàn quận.
 
-4. Hiệu quả mang lại và hồ sơ minh chứng:
-- Về công vụ và kinh tế: Nâng cao 45% năng suất lao động của công chức tiếp nhận, tiết kiệm 120 giờ làm việc mỗi tháng và giảm chi phí in ấn tài liệu ước tính 25 triệu đồng/năm. Rút ngắn thời gian giải quyết thủ tục hành chính từ 3 ngày xuống còn 1 ngày.
-- Về xã hội: Mức độ hài lòng của người dân đạt trên 98.5%, cải thiện rõ rệt văn minh công sở và thúc đẩy chuyển đổi số tại địa phương.
-- Hình ảnh minh chứng: Hình 1 - Giao diện bảng mã QR niêm yết tại Bộ phận Một cửa; Hình 2 - Thống kê lượt quét tra cứu thực tế trên hệ thống.
-- Đường link minh chứng sản phẩm trực tuyến: https://dichvucong.hanoi.gov.vn`;
+`;
 
         document.getElementById('docContentArea').value = text;
         updateDocCount();
